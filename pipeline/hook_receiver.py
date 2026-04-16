@@ -29,10 +29,10 @@ def main(event_type: str) -> None:
     events_path = run_dir / "events.jsonl"
 
     payload = {
+        **hook_data,
         "ts": datetime.now(timezone.utc).isoformat(),
         "type": event_type,
         "agent": os.environ.get("CLIGGS_AGENT", ""),
-        **hook_data,
     }
 
     try:
