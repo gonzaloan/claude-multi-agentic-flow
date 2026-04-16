@@ -33,7 +33,12 @@ def run_agent(
     if event_logger:
         event_logger.emit("prompt_built", agent=agent, prompt=prompt)
 
-    cmd = ["claude", "--output-format", "stream-json", "--dangerously-skip-permissions", "-p", prompt]
+    cmd = [
+        "claude", "--output-format", "stream-json", "--verbose",
+        "--dangerously-skip-permissions",
+        "--allowedTools", "Read,Write,Edit,Bash,Glob,Grep",
+        "-p", prompt,
+    ]
 
     env = os.environ.copy()
     env["CLIGGS_RUN_DIR"] = str(run_dir)
@@ -69,8 +74,23 @@ def run_agent(
                 except json.JSONDecodeError:
                     continue
                 etype = event.get("type")
-                if etype == "assistant":
-                    for block in event.get("message", {}).get("content", []):
+
+                if etype == "system":
+                    tools = event.get("tools", [])
+                    tool_names = [t.get("name") for t in tools if isinstance(t, dict) and t.get("name")]
+                    if event_logger:
+                        event_logger.emit(
+                            "agent_init",
+                            agent=agent,
+                            available_tools=tool_names,
+                            session_id=event.get("session_id", ""),
+                            model=event.get("model", ""),
+                        )
+
+                elif etype == "assistant":
+                    msg = event.get("message", {})
+                    stop_reason = msg.get("stop_reason")
+                    for block in msg.get("content", []):
                         btype = block.get("type")
                         if btype == "text":
                             chunk = block["text"]
@@ -83,18 +103,33 @@ def run_agent(
                                 agent=agent,
                                 tool=block["name"],
                                 tool_input=block.get("input", {}),
+                                tool_use_id=block.get("id", ""),
                             )
-                elif etype == "tool_result" and event_logger:
-                    content = event.get("content", "")
-                    if isinstance(content, list):
-                        content = "\n".join(
-                            c.get("text", "") for c in content
-                            if isinstance(c, dict) and c.get("type") == "text"
-                        )
-                    event_logger.emit("tool_result", agent=agent, content=str(content)[:2000])
+                    if stop_reason == "end_turn" and event_logger:
+                        event_logger.emit("agent_end_turn", agent=agent, stop_reason=stop_reason)
+
+                elif etype == "user":
+                    # Tool results are NOT top-level events in stream-json.
+                    # They arrive as blocks inside a "user" message.
+                    for block in event.get("message", {}).get("content", []):
+                        if block.get("type") == "tool_result" and event_logger:
+                            content = block.get("content", "")
+                            if isinstance(content, list):
+                                content = "\n".join(
+                                    c.get("text", "") for c in content
+                                    if isinstance(c, dict) and c.get("type") == "text"
+                                )
+                            event_logger.emit(
+                                "tool_result",
+                                agent=agent,
+                                tool_use_id=block.get("tool_use_id", ""),
+                                content=str(content)[:2000],
+                            )
+
                 elif etype == "result":
                     result_text[0] = event.get("result", "")
                     usage_data[0] = event.get("usage", {})
+
         except Exception as exc:
             if event_logger:
                 event_logger.emit("agent_parse_error", agent=agent, error=str(exc))

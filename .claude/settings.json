@@ -1,0 +1,26 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/Users/gigix/IdeaProjects/claude-multi-agent/.venv/bin/python3 -m pipeline.hook_receiver pre_tool_use"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/Users/gigix/IdeaProjects/claude-multi-agent/.venv/bin/python3 -m pipeline.hook_receiver post_tool_use"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,5 +1,6 @@
 from __future__ import annotations
 import json
+import sys
 import time
 from pathlib import Path
 from pipeline.agent_runner import run_agent
@@ -41,26 +42,15 @@ class Orchestrator:
             except (json.JSONDecodeError, OSError):
                 existing = {}
 
-        hook_entries = {
-            "PreToolUse": "python -m pipeline.hook_receiver pre_tool_use",
-            "PostToolUse": "python -m pipeline.hook_receiver post_tool_use",
+        # Use the running Python interpreter so hooks resolve correctly
+        # regardless of whether a venv is active or uv is used.
+        python = sys.executable
+        hooks = {
+            "PreToolUse": [{"matcher": "", "hooks": [{"type": "command", "command": f"{python} -m pipeline.hook_receiver pre_tool_use"}]}],
+            "PostToolUse": [{"matcher": "", "hooks": [{"type": "command", "command": f"{python} -m pipeline.hook_receiver post_tool_use"}]}],
         }
-        merged_hooks: dict = existing.get("hooks", {})
-        for event, command in hook_entries.items():
-            existing_entries = merged_hooks.get(event, [])
-            present_commands = {
-                e["hooks"][0]["command"]
-                for e in existing_entries
-                if e.get("hooks")
-            }
-            if command not in present_commands:
-                existing_entries = existing_entries + [
-                    {"matcher": "", "hooks": [{"type": "command", "command": command}]}
-                ]
-            merged_hooks[event] = existing_entries
-
         settings_path.write_text(
-            json.dumps({**existing, "hooks": merged_hooks}, indent=2),
+            json.dumps({**existing, "hooks": hooks}, indent=2),
             encoding="utf-8",
         )
 

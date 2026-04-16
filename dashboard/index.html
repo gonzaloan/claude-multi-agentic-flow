@@ -7,33 +7,46 @@
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     tailwind.config = {
-      theme: {
-        extend: {
-          fontFamily: { mono: ['JetBrains Mono', 'Fira Code', 'Consolas', 'monospace'] },
-        },
-      },
+      theme: { extend: { fontFamily: { mono: ['JetBrains Mono', 'Fira Code', 'Consolas', 'monospace'] } } }
     }
   </script>
   <style>
     body { font-family: 'JetBrains Mono', 'Fira Code', Consolas, monospace; }
+
     @keyframes pulse-ring {
       0%, 100% { box-shadow: 0 0 0 0 rgba(59,130,246,0.6); }
-      50% { box-shadow: 0 0 0 10px rgba(59,130,246,0); }
+      50%       { box-shadow: 0 0 0 10px rgba(59,130,246,0); }
     }
     .node-running { animation: pulse-ring 1.5s cubic-bezier(0.4,0,0.6,1) infinite; }
+
     pre { white-space: pre-wrap; word-break: break-word; }
     .tab-active { border-bottom: 2px solid; }
-    ::-webkit-scrollbar { width: 6px; height: 6px; }
+
+    ::-webkit-scrollbar       { width: 6px; height: 6px; }
     ::-webkit-scrollbar-track { background: #0f172a; }
     ::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
+
+    /* Inline tooltips */
+    .tip { position: relative; display: inline-flex; align-items: center; cursor: help; }
+    .tip-label { border-bottom: 1px dashed #475569; }
+    .tip-box {
+      display: none; position: absolute; bottom: calc(100% + 6px); left: 0;
+      min-width: 220px; max-width: 320px;
+      background: #1e293b; border: 1px solid #334155; border-radius: 6px;
+      padding: 8px 10px; font-size: 11px; line-height: 1.6;
+      color: #cbd5e1; z-index: 100; pointer-events: none; white-space: normal;
+    }
+    .tip:hover .tip-box { display: block; }
   </style>
 </head>
 <body class="bg-slate-950 text-slate-200 h-full flex flex-col" style="min-height:100vh">
 
-<header class="flex items-center justify-between px-6 py-3 border-b border-slate-800 bg-slate-900/50">
+<!-- ── Header ── -->
+<header class="flex items-center justify-between px-6 py-3 border-b border-slate-800 bg-slate-900/50 flex-shrink-0">
   <div class="flex items-center gap-3">
     <div class="w-2 h-2 rounded-full bg-blue-500" id="status-dot"></div>
     <span class="text-slate-100 font-semibold tracking-tight">multi-agent-learning</span>
+    <span class="text-xs text-slate-700">sequential agent pipeline · real-time trace</span>
   </div>
   <div class="flex items-center gap-6 text-xs text-slate-400">
     <span id="run-id">—</span>
@@ -42,141 +55,734 @@
   </div>
 </header>
 
+<!-- ── Main ── -->
 <main class="flex flex-1 overflow-hidden" style="height:calc(100vh - 49px)">
-  <aside class="w-56 flex-shrink-0 border-r border-slate-800 flex flex-col py-8 px-4 overflow-y-auto bg-slate-950">
+
+  <!-- Left: agent pipeline -->
+  <aside class="w-64 flex-shrink-0 border-r border-slate-800 flex flex-col py-5 px-3 overflow-y-auto bg-slate-950">
+    <div class="text-xs text-slate-600 uppercase tracking-widest font-semibold px-2 mb-4">Pipeline</div>
     <div id="pipeline-nodes" class="flex flex-col items-center gap-0 w-full"></div>
   </aside>
+
+  <!-- Right: tabs -->
   <section class="flex-1 flex flex-col overflow-hidden">
-    <div class="flex border-b border-slate-800 bg-slate-900/30 px-6">
+    <div class="flex border-b border-slate-800 bg-slate-900/30 px-4 gap-0.5">
+      <button onclick="switchTab('trace')"  id="tab-trace"  class="tab px-4 py-3 text-sm text-slate-400 hover:text-slate-200 transition-colors">Trace</button>
+      <button onclick="switchTab('stream')" id="tab-stream" class="tab px-4 py-3 text-sm text-slate-400 hover:text-slate-200 transition-colors">Stream</button>
       <button onclick="switchTab('input')"  id="tab-input"  class="tab px-4 py-3 text-sm text-slate-400 hover:text-slate-200 transition-colors">Input</button>
       <button onclick="switchTab('output')" id="tab-output" class="tab px-4 py-3 text-sm text-slate-400 hover:text-slate-200 transition-colors">Output</button>
-      <button onclick="switchTab('hooks')"  id="tab-hooks"  class="tab px-4 py-3 text-sm text-slate-400 hover:text-slate-200 transition-colors">Hooks</button>
+      <button onclick="switchTab('tools')"  id="tab-tools"  class="tab px-4 py-3 text-sm text-slate-400 hover:text-slate-200 transition-colors">Tools</button>
       <button onclick="switchTab('tokens')" id="tab-tokens" class="tab px-4 py-3 text-sm text-slate-400 hover:text-slate-200 transition-colors">Tokens</button>
     </div>
     <div class="flex-1 overflow-y-auto p-6 text-sm" id="tab-content">
-      <p class="text-slate-500">Select an agent from the left panel.</p>
+      <p class="text-slate-500 text-xs">Select an agent to inspect.</p>
     </div>
   </section>
 </main>
 
 <script>
+// ─── Agent config ─────────────────────────────────────────────────────────────
+
 const AGENTS = [
-  { id: 'analyst',     label: 'Analyst',     color: 'blue'   },
-  { id: 'spec-writer', label: 'Spec Writer', color: 'violet' },
-  { id: 'qa-writer',   label: 'QA Writer',   color: 'emerald'},
+  {
+    id: 'analyst',
+    label: 'Analyst',
+    color: 'blue',
+    description: 'Breaks the user story into actors, main flows, constraints, and assumptions.',
+  },
+  {
+    id: 'spec-writer',
+    label: 'Spec Writer',
+    color: 'violet',
+    description: 'Receives the analysis and produces a Software Design Document: components, data model, API contracts.',
+  },
+  {
+    id: 'qa-writer',
+    label: 'QA Writer',
+    color: 'emerald',
+    description: 'Receives story + spec and writes Gherkin acceptance tests covering happy path, edge cases, and failures.',
+  },
 ];
+
 const COLOR = {
-  blue:    { ring: 'ring-blue-500',    bg: 'bg-blue-500',    text: 'text-blue-400',    badge: 'bg-blue-500/20 text-blue-300' },
-  violet:  { ring: 'ring-violet-500',  bg: 'bg-violet-500',  text: 'text-violet-400',  badge: 'bg-violet-500/20 text-violet-300' },
+  blue:    { ring: 'ring-blue-500',    bg: 'bg-blue-500',    text: 'text-blue-400',    badge: 'bg-blue-500/20 text-blue-300'    },
+  violet:  { ring: 'ring-violet-500',  bg: 'bg-violet-500',  text: 'text-violet-400',  badge: 'bg-violet-500/20 text-violet-300'  },
   emerald: { ring: 'ring-emerald-500', bg: 'bg-emerald-500', text: 'text-emerald-400', badge: 'bg-emerald-500/20 text-emerald-300' },
 };
+
+// ─── Glossary ─────────────────────────────────────────────────────────────────
+
+const GLOSSARY = {
+  'stream-json':    'Output format where the claude CLI emits one JSON object per line as the agent runs. Each line is a typed event: assistant message, tool call, result, etc. Enabled with --output-format stream-json.',
+  'system prompt':  'Fixed instructions sent to the model before any user input. Defines the agent\'s role, expected output format, and constraints. The model cannot override these.',
+  'context window': 'The total text Claude processes in a single request. In this pipeline each agent receives all prior agents\' outputs as accumulated context — the window grows with each step.',
+  'PreToolUse':     'A Claude Code hook that fires before each tool call. The hook receives a JSON payload with tool_name and tool_input. It can inspect, log, or block the call by exiting non-zero.',
+  'PostToolUse':    'A Claude Code hook that fires after each tool call returns. Receives tool_name, tool_input, and tool_response. Useful for auditing or post-processing results.',
+  'hook':           'A shell command registered in .claude/settings.json that Claude Code runs at specific lifecycle points (PreToolUse, PostToolUse, Stop, etc.). This project uses them to write events to events.jsonl.',
+  'tool_call':      'When Claude cannot generate an answer from its weights alone it emits a tool_call requesting external execution. Generation pauses until the tool returns its result.',
+  'tool_result':    'The response returned by a tool. Claude reads it and continues generating. In stream-json it appears as a top-level event with the same tool_use_id as the preceding tool_call.',
+  'end_turn':       'stop_reason=end_turn means Claude finished its turn naturally — the response is complete and no tool call is pending.',
+  'tool_use':       'stop_reason=tool_use means Claude paused generation to invoke a tool. Another assistant message will follow after the tool_result.',
+  'cache_read':     'Tokens loaded from the prompt cache. Cached tokens are significantly cheaper and faster than fresh input tokens. Repeated context (system prompts, prior outputs) is cached automatically.',
+  'cache_creation': 'Tokens written to the prompt cache for the first time. The first request pays this cost; all subsequent requests with the same prefix get cache_read instead.',
+  'input_tokens':   'All tokens in the prompt for this request: system prompt + accumulated context + user message.',
+  'output_tokens':  'Tokens generated by the model in its response. Billed at the output token rate.',
+  'session_id':     'A unique identifier for this Claude Code session. Consistent across all turns in the same invocation.',
+  'model':          'The Claude model variant that processed this request (e.g. claude-opus-4-5, claude-sonnet-4-6). Set via ANTHROPIC_MODEL or the --model flag.',
+};
+
+const TOOL_DESCRIPTIONS = {
+  'Read':      'Read the full contents of a file at a given path.',
+  'Write':     'Write text to a file, creating it if needed.',
+  'Edit':      'Apply a targeted string replacement to an existing file.',
+  'Bash':      'Execute a shell command and capture stdout + stderr.',
+  'Glob':      'Find files matching a glob pattern (e.g. **/*.py).',
+  'Grep':      'Search file contents for a regex pattern using ripgrep.',
+  'WebSearch': 'Search the web and return a list of relevant results.',
+  'WebFetch':  'Download the content of a URL.',
+  'TodoRead':  'Read the current task list.',
+  'TodoWrite': 'Create or update tasks in the task list.',
+  'Agent':     'Spawn a sub-agent to handle a delegated task.',
+};
+
+const EVENT_META = {
+  'agent_started':  { color: 'text-slate-400',   icon: '▶', label: 'Agent started',       tip: 'The claude subprocess was spawned. Claude Code is initializing the session.' },
+  'agent_init':     { color: 'text-cyan-400',    icon: '⚙', label: 'Session init',        tip: 'Claude Code initialized the session. Lists the model in use and the tools available to the agent.' },
+  'output_text':    { color: 'text-slate-400',   icon: '✎', label: 'Generating text',     tip: 'Claude is streaming text output token by token. Full text is visible in the Output tab.' },
+  'tool_call':      { color: 'text-amber-400',   icon: '→', label: 'Tool call',           tip: GLOSSARY['tool_call'] },
+  'tool_result':    { color: 'text-emerald-400', icon: '←', label: 'Tool result',         tip: GLOSSARY['tool_result'] },
+  'pre_tool_use':   { color: 'text-violet-400',  icon: '◈', label: 'PreToolUse hook',     tip: GLOSSARY['PreToolUse'] },
+  'post_tool_use':  { color: 'text-violet-300',  icon: '◇', label: 'PostToolUse hook',    tip: GLOSSARY['PostToolUse'] },
+  'agent_end_turn': { color: 'text-blue-400',    icon: '◉', label: 'End turn',            tip: GLOSSARY['end_turn'] },
+  'agent_stderr':   { color: 'text-red-400',     icon: '!', label: 'stderr',              tip: 'Output written to stderr by the claude CLI process. Usually CLI warnings, auth messages, or fatal errors.' },
+  'agent_tokens':   { color: 'text-slate-500',   icon: '⊙', label: 'Token usage',         tip: 'Token consumption snapshot for this agent turn. Check cache_read to understand prompt caching efficiency.' },
+  'agent_completed':{ color: 'text-emerald-400', icon: '✓', label: 'Completed',           tip: 'Agent exited with code 0. Artifact written to runs/{id}/artifacts/{agent}/output.md.' },
+  'agent_failed':   { color: 'text-red-400',     icon: '✗', label: 'Failed',              tip: 'Agent process returned a non-zero exit code or timed out.' },
+};
+
+// ─── State ────────────────────────────────────────────────────────────────────
+
 const state = {};
-AGENTS.forEach(a => { state[a.id] = { status: 'pending', input: '', output: '', hooks: [], tokens: {} }; });
-let selectedAgent = 'analyst', currentTab = 'output', startTs = null, durationInterval = null;
+AGENTS.forEach(a => {
+  state[a.id] = {
+    status: 'pending',
+    input: '',
+    output: '',
+    hooks: [],
+    tokens: {},
+    tools: [],          // [{tool_use_id, tool, tool_input, result, ts}]
+    trace: [],          // ordered timeline entries
+    rawEvents: [],      // raw events from stream-json (excluding output_chunk noise)
+    availableTools: [],
+    model: '',
+    duration: null,
+    hasOutputInTrace: false,
+  };
+});
+
+let selectedAgent = 'analyst', currentTab = 'trace', startTs = null, durationInterval = null;
+
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+
+function escHtml(str) {
+  return String(str)
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+function tip(text, glossaryKey) {
+  const explanation = GLOSSARY[glossaryKey] || glossaryKey;
+  return `<span class="tip"><span class="tip-label">${escHtml(text)}</span><span class="tip-box">${escHtml(explanation)}</span></span>`;
+}
+
+function relTime(ts, startTs) {
+  if (!ts || !startTs) return '';
+  const delta = (new Date(ts) - new Date(startTs)) / 1000;
+  return delta >= 0 ? `+${delta.toFixed(2)}s` : '';
+}
+
+// ─── Left panel ───────────────────────────────────────────────────────────────
 
 function renderNodes() {
   const container = document.getElementById('pipeline-nodes');
   container.innerHTML = '';
+
   AGENTS.forEach((agent, i) => {
-    const s = state[agent.id].status, c = COLOR[agent.color], isSel = agent.id === selectedAgent;
-    const dot = { pending: `<span class="w-2 h-2 rounded-full bg-slate-600 inline-block"></span>`, running: `<span class="w-2 h-2 rounded-full ${c.bg} inline-block animate-pulse"></span>`, completed: `<span class="w-2 h-2 rounded-full bg-emerald-500 inline-block"></span>`, failed: `<span class="w-2 h-2 rounded-full bg-red-500 inline-block"></span>` }[s] || '';
-    const txt = { pending: `<span class="text-slate-500">pending</span>`, running: `<span class="${c.text}">running</span>`, completed: `<span class="text-emerald-400">done</span>`, failed: `<span class="text-red-400">failed</span>` }[s] || '';
-    const ring = isSel ? `ring-2 ${c.ring} bg-slate-800` : 'ring-1 ring-slate-700 bg-slate-900 hover:bg-slate-800';
+    const s   = state[agent.id].status;
+    const c   = COLOR[agent.color];
+    const sel = agent.id === selectedAgent;
+    const dur = state[agent.id].duration;
+
+    const dot = {
+      pending:   `<span class="w-2 h-2 rounded-full bg-slate-600 inline-block flex-shrink-0"></span>`,
+      running:   `<span class="w-2 h-2 rounded-full ${c.bg} inline-block animate-pulse flex-shrink-0"></span>`,
+      completed: `<span class="w-2 h-2 rounded-full bg-emerald-500 inline-block flex-shrink-0"></span>`,
+      failed:    `<span class="w-2 h-2 rounded-full bg-red-500 inline-block flex-shrink-0"></span>`,
+    }[s] || '';
+
+    const statusTxt = {
+      pending:   `<span class="text-slate-600">pending</span>`,
+      running:   `<span class="${c.text}">running…</span>`,
+      completed: `<span class="text-emerald-400">done${dur ? ` · ${Number(dur).toFixed(1)}s` : ''}</span>`,
+      failed:    `<span class="text-red-400">failed</span>`,
+    }[s] || '';
+
+    const ring = sel
+      ? `ring-2 ${c.ring} bg-slate-800/80`
+      : 'ring-1 ring-slate-700/60 bg-slate-900/50 hover:bg-slate-800/50';
     const glow = s === 'running' ? 'node-running' : '';
-    const div = document.createElement('div'); div.className = 'w-full';
-    div.innerHTML = `<button onclick="selectAgent('${agent.id}')" class="w-full ${ring} ${glow} rounded-lg px-3 py-3 text-left transition-all cursor-pointer"><div class="flex items-center gap-2 mb-1">${dot}<span class="text-xs font-semibold text-slate-200 truncate">${agent.label}</span></div><div class="text-xs pl-4">${txt}</div></button>`;
+
+    const div = document.createElement('div');
+    div.className = 'w-full';
+    div.innerHTML = `
+      <button onclick="selectAgent('${agent.id}')"
+              class="w-full ${ring} ${glow} rounded-lg px-3 py-3 text-left transition-all cursor-pointer">
+        <div class="flex items-center gap-2 mb-1">
+          ${dot}
+          <span class="text-xs font-semibold text-slate-200 truncate">${escHtml(agent.label)}</span>
+        </div>
+        <div class="text-xs pl-4 mb-2">${statusTxt}</div>
+        <div class="text-xs text-slate-600 leading-relaxed">${escHtml(agent.description)}</div>
+      </button>`;
     container.appendChild(div);
+
     if (i < AGENTS.length - 1) {
-      const arr = document.createElement('div'); arr.className = 'flex justify-center my-1';
-      arr.innerHTML = `<svg class="w-3 h-4 text-slate-700" fill="none" viewBox="0 0 12 16"><path d="M6 0v12M1 8l5 7 5-7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+      const arr = document.createElement('div');
+      arr.className = 'flex justify-center my-1';
+      arr.innerHTML = `
+        <span class="tip flex flex-col items-center">
+          <svg class="w-3 h-4 text-slate-700" fill="none" viewBox="0 0 12 16">
+            <path d="M6 0v12M1 8l5 7 5-7" stroke="currentColor" stroke-width="1.5"
+                  stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span class="tip-box" style="left:-70px; min-width:220px">
+            The output of this agent is appended to the context window and passed to the next agent as additional input.
+          </span>
+        </span>`;
       container.appendChild(arr);
     }
   });
 }
 
+// ─── Tab switcher ─────────────────────────────────────────────────────────────
+
 function switchTab(tab) {
   currentTab = tab;
-  document.querySelectorAll('.tab').forEach(el => { el.classList.remove('tab-active','text-slate-100','border-blue-400'); el.classList.add('text-slate-400'); });
+  document.querySelectorAll('.tab').forEach(el => {
+    el.classList.remove('tab-active', 'text-slate-100', 'border-blue-400');
+    el.classList.add('text-slate-400');
+  });
   const t = document.getElementById(`tab-${tab}`);
-  if (t) { t.classList.add('tab-active','text-slate-100','border-blue-400'); t.classList.remove('text-slate-400'); }
+  if (t) { t.classList.add('tab-active', 'text-slate-100', 'border-blue-400'); t.classList.remove('text-slate-400'); }
   renderTabContent();
 }
 
-function selectAgent(id) { selectedAgent = id; renderNodes(); renderTabContent(); }
+function selectAgent(id) {
+  selectedAgent = id;
+  renderNodes();
+  renderTabContent();
+}
 
-function escHtml(str) { return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+// ─── Trace ────────────────────────────────────────────────────────────────────
+
+function renderTrace() {
+  const ag = state[selectedAgent];
+
+  if (!ag.trace.length && ag.status === 'pending') {
+    return `<p class="text-slate-600 text-xs">Waiting for agent to start…</p>`;
+  }
+
+  const startEvent = ag.trace.find(e => e.ts);
+  const agentStartTs = startEvent?.ts;
+
+  const rows = ag.trace.map(evt => {
+    const m   = EVENT_META[evt.type] || { color: 'text-slate-600', icon: '·', label: evt.type, tip: '' };
+    const relT = relTime(evt.ts, agentStartTs);
+    const absT = evt.ts ? new Date(evt.ts).toLocaleTimeString() : '';
+
+    let detail = '';
+
+    if (evt.type === 'agent_init') {
+      const tools = (evt.available_tools || []).map(escHtml).join(', ');
+      detail = `
+        <div class="mt-1 text-xs text-slate-500 leading-relaxed">
+          ${evt.model ? `model: <span class="text-slate-400">${escHtml(evt.model)}</span> &nbsp;·&nbsp; ` : ''}
+          ${tools ? `tools: <span class="text-slate-400">${tools}</span>` : ''}
+        </div>`;
+
+    } else if (evt.type === 'tool_call') {
+      const desc = TOOL_DESCRIPTIONS[evt.tool] || '';
+      const inp  = evt.tool_input ? JSON.stringify(evt.tool_input) : '';
+      detail = `
+        <div class="mt-1 flex items-baseline gap-2 flex-wrap">
+          <span class="text-amber-300 font-semibold text-xs">${escHtml(evt.tool || '')}</span>
+          ${desc ? `<span class="text-slate-600 text-xs">${escHtml(desc)}</span>` : ''}
+        </div>
+        ${inp && inp !== '{}' ? `<div class="mt-1 text-slate-600 text-xs truncate max-w-xl" title="${escHtml(inp)}">${escHtml(inp.slice(0,150))}${inp.length>150?'…':''}</div>` : ''}`;
+
+    } else if (evt.type === 'tool_result') {
+      const preview = evt.content ? String(evt.content).slice(0, 140) : '(empty)';
+      detail = `<div class="mt-0.5 text-slate-600 text-xs truncate max-w-xl">${escHtml(preview)}${(evt.content||'').length>140?'…':''}</div>`;
+
+    } else if (evt.type === 'pre_tool_use' || evt.type === 'post_tool_use') {
+      detail = `<div class="mt-0.5 text-violet-400/80 text-xs">${escHtml(evt.tool_name || '')}</div>`;
+
+    } else if (evt.type === 'agent_end_turn') {
+      detail = `<div class="mt-0.5 text-xs text-slate-500">${tip('stop_reason', 'end_turn')}: <span class="text-blue-300">${escHtml(evt.stop_reason || 'end_turn')}</span></div>`;
+
+    } else if (evt.type === 'agent_stderr') {
+      detail = `<div class="mt-0.5 text-red-400/80 text-xs font-mono">${escHtml(evt.line || '')}</div>`;
+
+    } else if (evt.type === 'agent_tokens') {
+      detail = `
+        <div class="mt-1 text-xs text-slate-600 flex gap-3 flex-wrap">
+          <span>${tip('in', 'input_tokens')}: <span class="text-blue-400">${(evt.input_tokens||0).toLocaleString()}</span></span>
+          <span>${tip('out', 'output_tokens')}: <span class="text-violet-400">${(evt.output_tokens||0).toLocaleString()}</span></span>
+          <span>${tip('cache_read', 'cache_read')}: <span class="text-emerald-400">${(evt.cache_read_input_tokens||0).toLocaleString()}</span></span>
+          <span>${tip('cache_write', 'cache_creation')}: <span class="text-amber-400">${(evt.cache_creation_input_tokens||0).toLocaleString()}</span></span>
+        </div>`;
+
+    } else if (evt.type === 'agent_completed') {
+      detail = `<div class="mt-0.5 text-xs text-emerald-400/70">${Number(evt.duration_s||0).toFixed(2)}s total</div>`;
+
+    } else if (evt.type === 'agent_failed') {
+      detail = `<div class="mt-0.5 text-xs text-red-400/80">${escHtml(evt.error || '')}</div>`;
+
+    } else if (evt.type === 'output_text') {
+      detail = `<div class="mt-0.5 text-xs text-slate-600">streaming → Output tab</div>`;
+    }
+
+    return `
+      <div class="flex gap-3 pb-3">
+        <div class="flex flex-col items-center flex-shrink-0">
+          <div class="w-5 h-5 rounded-full bg-slate-900 border border-slate-700/80
+                      flex items-center justify-center text-xs ${m.color}">${m.icon}</div>
+          <div class="flex-1 w-px bg-slate-800/80 mt-1 min-h-[8px]"></div>
+        </div>
+        <div class="flex-1 min-w-0 pt-0.5">
+          <div class="flex items-center gap-2 mb-0.5">
+            ${m.tip
+              ? `<span class="tip"><span class="tip-label text-xs font-semibold ${m.color}">${m.label}</span><span class="tip-box">${escHtml(m.tip)}</span></span>`
+              : `<span class="text-xs font-semibold ${m.color}">${m.label}</span>`}
+            <span class="text-xs text-slate-700" title="${absT}">${relT}</span>
+          </div>
+          ${detail}
+        </div>
+      </div>`;
+  }).join('');
+
+  return `<div class="flex flex-col">${rows}</div>`;
+}
+
+// ─── Input ────────────────────────────────────────────────────────────────────
+
+function renderInput() {
+  const ag = state[selectedAgent];
+  if (!ag.input) return `<p class="text-slate-600 text-xs">No input yet.</p>`;
+
+  const sepIdx = ag.input.indexOf('\n---\n');
+  const sysPrompt   = (sepIdx !== -1 ? ag.input.slice(0, sepIdx) : ag.input).trim();
+  const contextPart = (sepIdx !== -1 ? ag.input.slice(sepIdx + 5) : '').trim();
+
+  return `
+    <div class="space-y-4">
+      <div class="border border-slate-800 rounded-lg overflow-hidden">
+        <div class="bg-slate-900/60 px-4 py-2.5 flex items-center gap-2 border-b border-slate-800">
+          <span class="text-xs font-semibold text-slate-300">${tip('System Prompt', 'system prompt')}</span>
+          <span class="text-xs text-slate-600">— fixed role definition sent before any user input</span>
+        </div>
+        <pre class="text-xs text-slate-300 leading-relaxed p-4 bg-slate-950/50">${escHtml(sysPrompt)}</pre>
+      </div>
+      ${contextPart ? `
+      <div class="border border-slate-800 rounded-lg overflow-hidden">
+        <div class="bg-slate-900/60 px-4 py-2.5 flex items-center gap-2 border-b border-slate-800">
+          <span class="text-xs font-semibold text-slate-300">${tip('Context', 'context window')}</span>
+          <span class="text-xs text-slate-600">— accumulated outputs from previous agents</span>
+        </div>
+        <pre class="text-xs text-slate-300 leading-relaxed p-4 bg-slate-950/50">${escHtml(contextPart)}</pre>
+      </div>` : ''}
+    </div>`;
+}
+
+// ─── Output ───────────────────────────────────────────────────────────────────
+
+function renderOutput() {
+  const ag   = state[selectedAgent];
+  const meta = AGENTS.find(a => a.id === selectedAgent);
+  const c    = COLOR[meta.color];
+  if (!ag.output) {
+    return `<p class="text-slate-600 text-xs">${ag.status === 'running' ? 'Waiting for output…' : 'No output yet.'}</p>`;
+  }
+  const cursor = ag.status === 'running' ? '<span class="animate-pulse text-blue-400">▊</span>' : '';
+  return `
+    <div class="mb-3 flex items-center gap-2">
+      <span class="text-xs px-2 py-0.5 rounded ${c.badge} font-medium">${escHtml(meta.label)}</span>
+      <span class="text-xs text-slate-600">output</span>
+    </div>
+    <pre class="text-xs text-slate-300 leading-relaxed bg-slate-900/60 rounded-lg p-4 border border-slate-800">${escHtml(ag.output)}${cursor}</pre>`;
+}
+
+// ─── Tools ────────────────────────────────────────────────────────────────────
+
+function renderTools() {
+  const ag = state[selectedAgent];
+
+  if (!ag.tools.length) {
+    const avail = ag.availableTools;
+    return `
+      <div class="border border-slate-800 rounded-lg p-4 bg-slate-900/40 text-xs leading-relaxed space-y-2">
+        <div class="text-slate-300 font-semibold">No ${tip('tool calls', 'tool_call')} in this run.</div>
+        <div class="text-slate-500">
+          These agents receive the entire user story (and previous agents' outputs) directly in the prompt.
+          Claude decided it had enough information to generate its output without invoking any tools.
+        </div>
+        <div class="text-slate-500">
+          Tools would appear here if Claude needed to read files, run shell commands, or search the web —
+          for example, if the story referenced a codebase to analyze.
+        </div>
+        ${avail.length ? `<div class="pt-1 text-slate-600">Available to this agent: <span class="text-slate-500">${avail.map(escHtml).join(', ')}</span></div>` : ''}
+      </div>`;
+  }
+
+  return ag.tools.map((t, i) => {
+    const desc      = TOOL_DESCRIPTIONS[t.tool] || '';
+    const inputStr  = t.tool_input ? JSON.stringify(t.tool_input, null, 2) : null;
+    const resultStr = t.result != null ? String(t.result) : null;
+    const preview   = resultStr ? resultStr.slice(0, 800) : null;
+
+    return `
+      <div class="border border-slate-800 rounded-lg overflow-hidden mb-3">
+        <div class="bg-slate-900/50 px-4 py-2.5 flex items-center gap-2 border-b border-slate-800">
+          <span class="text-xs font-bold text-amber-500">#${i+1}</span>
+          <span class="text-sm font-semibold text-slate-200">${tip(t.tool||'unknown', 'tool_call')}</span>
+          ${desc ? `<span class="text-xs text-slate-600">— ${escHtml(desc)}</span>` : ''}
+        </div>
+        ${inputStr && inputStr !== '{}' && inputStr !== 'null' ? `
+        <div class="px-4 py-3 border-b border-slate-800/60">
+          <div class="text-xs text-slate-600 mb-1.5">Input</div>
+          <pre class="text-xs text-slate-400 bg-slate-900/60 rounded p-3 border border-slate-800/50 overflow-x-auto">${escHtml(inputStr)}</pre>
+        </div>` : ''}
+        <div class="px-4 py-3">
+          <div class="text-xs text-slate-600 mb-1.5">${tip('Result', 'tool_result')}</div>
+          ${preview !== null
+            ? `<pre class="text-xs text-slate-400 bg-slate-900/60 rounded p-3 border border-slate-800/50 overflow-x-auto">${escHtml(preview)}${resultStr.length>800?`\n… (${resultStr.length} chars total)`:''}</pre>`
+            : `<span class="text-xs text-slate-600 italic">awaiting…</span>`}
+        </div>
+      </div>`;
+  }).join('');
+}
+
+// ─── Tokens ───────────────────────────────────────────────────────────────────
+
+function renderTokens() {
+  const ag = state[selectedAgent];
+  const t  = ag.tokens;
+  if (!Object.keys(t).length) return `<p class="text-slate-600 text-xs">No token data yet.</p>`;
+
+  const items = [
+    { label: 'input_tokens',                key: 'input_tokens',                value: t.input_tokens,                color: 'text-blue-400',    bar: 'bg-blue-500',    glossary: 'input_tokens'   },
+    { label: 'output_tokens',               key: 'output_tokens',               value: t.output_tokens,               color: 'text-violet-400',  bar: 'bg-violet-500',  glossary: 'output_tokens'  },
+    { label: 'cache_read_input_tokens',     key: 'cache_read_input_tokens',     value: t.cache_read_input_tokens,     color: 'text-emerald-400', bar: 'bg-emerald-500', glossary: 'cache_read'     },
+    { label: 'cache_creation_input_tokens', key: 'cache_creation_input_tokens', value: t.cache_creation_input_tokens, color: 'text-amber-400',   bar: 'bg-amber-500',   glossary: 'cache_creation' },
+  ].filter(i => i.value !== undefined);
+
+  const total = items.reduce((s, i) => s + (Number(i.value) || 0), 0);
+
+  return `
+    <div class="grid grid-cols-2 gap-3 mb-5">
+      ${items.map(i => `
+        <div class="bg-slate-900/60 border border-slate-800 rounded-lg p-4">
+          <div class="text-xs text-slate-600 mb-1">${tip(i.label, i.glossary)}</div>
+          <div class="text-2xl font-bold ${i.color} mb-3">${Number(i.value).toLocaleString()}</div>
+          <div class="w-full bg-slate-800 rounded-full h-1.5">
+            <div class="${i.bar} rounded-full h-1.5 transition-all"
+                 style="width:${total ? Math.max(2, Math.round((Number(i.value)/total)*100)) : 0}%"></div>
+          </div>
+        </div>`).join('')}
+    </div>
+    <div class="text-xs text-slate-700 border-t border-slate-800 pt-3">
+      Total this agent: <span class="text-slate-500">${total.toLocaleString()} tokens</span>
+    </div>`;
+}
+
+// ─── Stream ───────────────────────────────────────────────────────────────────
+
+// Maps our internal event type to the stream-json type it originated from.
+const STREAM_TYPE_LABELS = {
+  'agent_init':     'system',
+  'tool_call':      'assistant → tool_use',
+  'tool_result':    'tool_result',
+  'agent_end_turn': 'assistant → end_turn',
+  'agent_tokens':   'result',
+  'agent_completed':'result',
+  'agent_stderr':   'stderr',
+  'pre_tool_use':   'PreToolUse hook',
+  'post_tool_use':  'PostToolUse hook',
+};
+
+const STREAM_TYPE_COLORS = {
+  'system':               'text-cyan-400    border-cyan-900/40',
+  'assistant → tool_use': 'text-amber-400   border-amber-900/40',
+  'assistant → end_turn': 'text-blue-400    border-blue-900/40',
+  'tool_result':          'text-emerald-400 border-emerald-900/40',
+  'result':               'text-slate-400   border-slate-700',
+  'stderr':               'text-red-400     border-red-900/40',
+  'PreToolUse hook':      'text-violet-400  border-violet-900/40',
+  'PostToolUse hook':     'text-violet-300  border-violet-900/30',
+  'agent_started':        'text-slate-400   border-slate-700',
+};
+
+const STREAM_TYPE_TIPS = {
+  'system':               'First event from the claude CLI. Carries session_id, the model being used, and the tools available in this session.',
+  'assistant → tool_use': 'Claude paused generation to invoke a tool. Contains the tool name and its input parameters. Generation resumes after the tool_result arrives.',
+  'assistant → end_turn': 'Claude finished its complete response. stop_reason=end_turn means no pending tool calls remain.',
+  'tool_result':          'The tool finished executing and returned its output. Arrives inside a "user" message in the raw stream-json protocol.',
+  'result':               'Final event from the CLI. Aggregates total token usage, cost, duration, and the complete response text.',
+  'stderr':               'Line written to the CLI process\'s stderr. Usually auth messages, model warnings, or fatal errors from the claude subprocess.',
+  'PreToolUse hook':      'Your .claude/settings.json PreToolUse hook fired. The hook received tool_name and tool_input via stdin. A non-zero exit would have blocked the call.',
+  'PostToolUse hook':     'Your .claude/settings.json PostToolUse hook fired after the tool returned. Received tool_name, tool_input, and tool_response via stdin.',
+  'agent_started':        'Internal event: the claude subprocess was spawned and is running.',
+};
+
+function renderStream() {
+  const ag = state[selectedAgent];
+  if (!ag.rawEvents.length) {
+    return `<p class="text-slate-600 text-xs">No stream events yet.</p>`;
+  }
+
+  const intro = `
+    <div class="mb-4 text-xs text-slate-600 border border-slate-800 rounded-lg p-3 bg-slate-900/40">
+      These are the raw events emitted by <span class="text-slate-400">claude --output-format stream-json --verbose</span>.
+      Each JSON block below is one line from the subprocess stdout.
+      output_chunk events are omitted (they are just text fragments — see Output tab for the full text).
+    </div>`;
+
+  const blocks = ag.rawEvents.map(evt => {
+    const streamLabel = STREAM_TYPE_LABELS[evt.type] || evt.type;
+    const colorCls    = STREAM_TYPE_COLORS[streamLabel] || 'text-slate-400 border-slate-700';
+    const [textCls, borderCls] = colorCls.split(/\s{2,}/);
+
+    // Build a clean display object — strip internal fields, truncate long values
+    const display = buildDisplayObject(evt);
+    const json = JSON.stringify(display, null, 2);
+    const absT = evt.ts ? new Date(evt.ts).toLocaleTimeString() : '';
+    const tipText = STREAM_TYPE_TIPS[streamLabel] || '';
+
+    return `
+      <div class="mb-3 border ${borderCls} rounded-lg overflow-hidden">
+        <div class="flex items-center gap-2 px-3 py-1.5 bg-slate-900/60 border-b ${borderCls}">
+          ${tipText
+            ? `<span class="tip"><span class="tip-label text-xs font-bold ${textCls}">${escHtml(streamLabel)}</span><span class="tip-box">${escHtml(tipText)}</span></span>`
+            : `<span class="text-xs font-bold ${textCls}">${escHtml(streamLabel)}</span>`}
+          <span class="text-xs text-slate-700 ml-auto">${absT}</span>
+        </div>
+        <pre class="text-xs text-slate-400 p-3 overflow-x-auto">${escHtml(json)}</pre>
+      </div>`;
+  }).join('');
+
+  return intro + blocks;
+}
+
+function buildDisplayObject(evt) {
+  const TRUNCATE = 300;
+  const skip = new Set(['ts', 'agent']);  // internal fields not in raw stream
+
+  const obj = {};
+  for (const [k, v] of Object.entries(evt)) {
+    if (skip.has(k)) continue;
+    if (typeof v === 'string' && v.length > TRUNCATE) {
+      obj[k] = v.slice(0, TRUNCATE) + `… (${v.length} chars)`;
+    } else if (Array.isArray(v) && v.length > 20) {
+      obj[k] = v.slice(0, 20).concat([`… (${v.length} items)`]);
+    } else {
+      obj[k] = v;
+    }
+  }
+  return obj;
+}
+
+// ─── Main renderer ────────────────────────────────────────────────────────────
 
 function renderTabContent() {
-  const ag = state[selectedAgent], meta = AGENTS.find(a => a.id === selectedAgent), c = COLOR[meta.color];
   const el = document.getElementById('tab-content');
-  if (currentTab === 'input') {
-    el.innerHTML = ag.input ? `<div class="mb-3 flex items-center gap-2"><span class="text-xs px-2 py-0.5 rounded ${c.badge} font-medium">${meta.label}</span><span class="text-xs text-slate-500">full prompt</span></div><pre class="text-xs text-slate-300 leading-relaxed bg-slate-900/60 rounded-lg p-4 border border-slate-800">${escHtml(ag.input)}</pre>` : `<p class="text-slate-500">No input yet.</p>`;
-  } else if (currentTab === 'output') {
-    el.innerHTML = ag.output ? `<div class="mb-3 flex items-center gap-2"><span class="text-xs px-2 py-0.5 rounded ${c.badge} font-medium">${meta.label}</span><span class="text-xs text-slate-500">output</span></div><pre class="text-xs text-slate-300 leading-relaxed bg-slate-900/60 rounded-lg p-4 border border-slate-800">${escHtml(ag.output)}</pre>` : `<p class="text-slate-500">${ag.status==='running'?'Waiting for output...':'No output yet.'}</p>`;
-  } else if (currentTab === 'hooks') {
-    if (!ag.hooks.length) { el.innerHTML = `<p class="text-slate-500">No hook events yet.</p>`; return; }
-    const rows = ag.hooks.map(h => {
-      const isPre = h.type === 'pre_tool_use';
-      const bc = isPre ? 'bg-blue-900/40 text-blue-300' : 'bg-emerald-900/40 text-emerald-300';
-      const ti = h.tool_input ? JSON.stringify(h.tool_input, null, 2) : '';
-      const tr = h.tool_response ? JSON.stringify(h.tool_response, null, 2).slice(0,300) : '';
-      const ts = h.ts ? new Date(h.ts).toLocaleTimeString() : '';
-      return `<div class="border border-slate-800 rounded-lg p-3 mb-2 bg-slate-900/40"><div class="flex items-center gap-2 mb-2"><span class="text-slate-400">${isPre?'→':'←'}</span><span class="text-xs px-1.5 py-0.5 rounded font-bold ${bc}">${isPre?'PRE':'POST'}</span><span class="text-sm font-semibold text-slate-200">${escHtml(h.tool_name||'')}</span><span class="ml-auto text-xs text-slate-600">${ts}</span></div>${ti?`<div class="mb-1"><span class="text-xs text-slate-500">input</span><pre class="text-xs text-slate-400 mt-1 bg-slate-900 rounded p-2 border border-slate-800/50">${escHtml(ti)}</pre></div>`:''} ${tr?`<div><span class="text-xs text-slate-500">response</span><pre class="text-xs text-slate-400 mt-1 bg-slate-900 rounded p-2 border border-slate-800/50">${escHtml(tr)}</pre></div>`:''}</div>`;
-    }).join('');
-    el.innerHTML = `<div>${rows}</div>`;
-  } else if (currentTab === 'tokens') {
-    const t = ag.tokens;
-    if (!Object.keys(t).length) { el.innerHTML = `<p class="text-slate-500">No token data yet.</p>`; return; }
-    const items = [
-      {label:'Input tokens', value:t.input_tokens, color:'text-blue-400'},
-      {label:'Output tokens', value:t.output_tokens, color:'text-violet-400'},
-      {label:'Cache read', value:t.cache_read_input_tokens, color:'text-emerald-400'},
-      {label:'Cache write', value:t.cache_creation_input_tokens, color:'text-amber-400'},
-    ].filter(i => i.value !== undefined);
-    el.innerHTML = `<div class="grid grid-cols-2 gap-3">${items.map(i=>`<div class="bg-slate-900/60 border border-slate-800 rounded-lg p-4 flex flex-col gap-1"><span class="text-xs text-slate-500">${i.label}</span><span class="text-2xl font-bold ${i.color}">${Number(i.value).toLocaleString()}</span></div>`).join('')}</div>`;
+  switch (currentTab) {
+    case 'trace':  el.innerHTML = renderTrace();  break;
+    case 'stream': el.innerHTML = renderStream(); break;
+    case 'input':  el.innerHTML = renderInput();  break;
+    case 'output': el.innerHTML = renderOutput(); break;
+    case 'tools':  el.innerHTML = renderTools();  break;
+    case 'tokens': el.innerHTML = renderTokens(); break;
+  }
+  if (currentTab === 'trace' && state[selectedAgent]?.status === 'running') {
+    el.scrollTop = el.scrollHeight;
   }
 }
+
+// ─── Event application ────────────────────────────────────────────────────────
 
 function applyEvent(evt) {
   const ag = evt.agent;
   if (ag && !state[ag]) return;
-  switch(evt.type) {
+
+  switch (evt.type) {
+
     case 'pipeline_started':
       startTs = Date.now();
-      durationInterval = setInterval(() => { document.getElementById('duration').textContent = `${((Date.now()-startTs)/1000).toFixed(1)}s`; }, 200);
+      durationInterval = setInterval(() => {
+        document.getElementById('duration').textContent = `${((Date.now()-startTs)/1000).toFixed(1)}s`;
+      }, 200);
       document.getElementById('pipeline-status').textContent = 'running';
       document.getElementById('pipeline-status').className = 'px-2 py-0.5 rounded text-xs font-medium bg-blue-900/40 text-blue-300';
       document.getElementById('status-dot').className = 'w-2 h-2 rounded-full bg-blue-500 animate-pulse';
-      if (evt.run_id) document.getElementById('run-id').textContent = evt.run_id;
       break;
-    case 'agent_queued': state[ag].status = 'pending'; break;
-    case 'prompt_built': state[ag].input = evt.prompt || ''; break;
-    case 'agent_started': state[ag].status = 'running'; break;
-    case 'output_chunk': state[ag].output += evt.chunk || ''; break;
-    case 'pre_tool_use': case 'post_tool_use': state[ag].hooks.push(evt); break;
-    case 'agent_tokens': state[ag].tokens = { input_tokens: evt.input_tokens, output_tokens: evt.output_tokens, cache_read_input_tokens: evt.cache_read_input_tokens, cache_creation_input_tokens: evt.cache_creation_input_tokens }; break;
-    case 'agent_completed': state[ag].status = 'completed'; break;
-    case 'agent_failed': state[ag].status = 'failed'; break;
-    case 'pipeline_completed':
+
+    case 'agent_queued':
+      state[ag].status = 'pending';
+      break;
+
+    case 'prompt_built':
+      state[ag].input = evt.prompt || '';
+      break;
+
+    case 'agent_started':
+      state[ag].status = 'running';
+      if (!state[ag].trace.some(e => e.type === 'agent_started')) {
+        state[ag].trace.push({ type: 'agent_started', ts: evt.ts });
+        state[ag].rawEvents.push(evt);
+      }
+      break;
+
+    case 'agent_init':
+      // claude CLI emits multiple system events at startup — keep only the first
+      if (!state[ag].trace.some(e => e.type === 'agent_init')) {
+        state[ag].availableTools = evt.available_tools || [];
+        state[ag].model = evt.model || '';
+        state[ag].trace.push({
+          type: 'agent_init', ts: evt.ts,
+          available_tools: evt.available_tools,
+          model: evt.model,
+          session_id: evt.session_id,
+        });
+        state[ag].rawEvents.push(evt);
+      }
+      break;
+
+    case 'output_chunk':
+      state[ag].output += evt.chunk || '';
+      if (!state[ag].hasOutputInTrace) {
+        state[ag].hasOutputInTrace = true;
+        state[ag].trace.push({ type: 'output_text', ts: evt.ts });
+      }
+      break;
+
+    case 'tool_call':
+      state[ag].tools.push({
+        tool_use_id: evt.tool_use_id || '',
+        tool: evt.tool,
+        tool_input: evt.tool_input,
+        result: null,
+        ts: evt.ts,
+      });
+      state[ag].trace.push({
+        type: 'tool_call', ts: evt.ts,
+        tool: evt.tool, tool_input: evt.tool_input,
+        tool_use_id: evt.tool_use_id,
+      });
+      state[ag].rawEvents.push(evt);
+      break;
+
+    case 'tool_result': {
+      const pending = state[ag].tools.filter(t => t.result === null);
+      const match = evt.tool_use_id
+        ? state[ag].tools.find(t => t.tool_use_id === evt.tool_use_id)
+        : pending[pending.length - 1];
+      if (match) match.result = evt.content;
+      state[ag].trace.push({
+        type: 'tool_result', ts: evt.ts,
+        content: evt.content, tool_use_id: evt.tool_use_id,
+      });
+      state[ag].rawEvents.push(evt);
+      break;
+    }
+
+    case 'pre_tool_use':
+    case 'post_tool_use':
+      state[ag].hooks.push(evt);
+      state[ag].trace.push({ type: evt.type, ts: evt.ts, tool_name: evt.tool_name });
+      state[ag].rawEvents.push(evt);
+      break;
+
+    case 'agent_end_turn':
+      state[ag].trace.push({ type: 'agent_end_turn', ts: evt.ts, stop_reason: evt.stop_reason });
+      state[ag].rawEvents.push(evt);
+      break;
+
+    case 'agent_tokens':
+      state[ag].tokens = {
+        input_tokens:                evt.input_tokens,
+        output_tokens:               evt.output_tokens,
+        cache_read_input_tokens:     evt.cache_read_input_tokens,
+        cache_creation_input_tokens: evt.cache_creation_input_tokens,
+      };
+      state[ag].trace.push({ type: 'agent_tokens', ts: evt.ts, ...state[ag].tokens });
+      state[ag].rawEvents.push(evt);
+      break;
+
+    case 'agent_stderr':
+      state[ag].trace.push({ type: 'agent_stderr', ts: evt.ts, line: evt.line });
+      state[ag].rawEvents.push(evt);
+      break;
+
+    case 'agent_completed':
+      state[ag].status = 'completed';
+      state[ag].duration = evt.duration_s;
+      state[ag].trace.push({ type: 'agent_completed', ts: evt.ts, duration_s: evt.duration_s });
+      state[ag].rawEvents.push(evt);
+      break;
+
+    case 'agent_failed':
+      state[ag].status = 'failed';
+      state[ag].trace.push({ type: 'agent_failed', ts: evt.ts, error: evt.error });
+      state[ag].rawEvents.push(evt);
+      break;
+
+    case 'pipeline_completed': {
       clearInterval(durationInterval);
       const ok = evt.success !== false;
       document.getElementById('pipeline-status').textContent = ok ? 'complete' : 'failed';
-      document.getElementById('pipeline-status').className = ok ? 'px-2 py-0.5 rounded text-xs font-medium bg-emerald-900/40 text-emerald-300' : 'px-2 py-0.5 rounded text-xs font-medium bg-red-900/40 text-red-300';
-      document.getElementById('status-dot').className = ok ? 'w-2 h-2 rounded-full bg-emerald-500' : 'w-2 h-2 rounded-full bg-red-500';
+      document.getElementById('pipeline-status').className = ok
+        ? 'px-2 py-0.5 rounded text-xs font-medium bg-emerald-900/40 text-emerald-300'
+        : 'px-2 py-0.5 rounded text-xs font-medium bg-red-900/40 text-red-300';
+      document.getElementById('status-dot').className = ok
+        ? 'w-2 h-2 rounded-full bg-emerald-500'
+        : 'w-2 h-2 rounded-full bg-red-500';
       if (evt.duration_s) document.getElementById('duration').textContent = `${Number(evt.duration_s).toFixed(1)}s`;
       break;
+    }
   }
 }
 
+// ─── Bootstrap ────────────────────────────────────────────────────────────────
+
 function connect() {
   const es = new EventSource('/api/stream');
-  es.onmessage = e => { try { const evt = JSON.parse(e.data); applyEvent(evt); renderNodes(); if (evt.agent === selectedAgent || !evt.agent) renderTabContent(); } catch(_){} };
+  es.onmessage = e => {
+    try {
+      const evt = JSON.parse(e.data);
+      applyEvent(evt);
+      renderNodes();
+      if (!evt.agent || evt.agent === selectedAgent) renderTabContent();
+    } catch (_) {}
+  };
   es.onerror = () => { setTimeout(connect, 2000); es.close(); };
 }
 
-fetch('/api/events').then(r=>r.json()).then(evts=>{ evts.forEach(applyEvent); renderNodes(); renderTabContent(); }).catch(()=>{});
+fetch('/api/events')
+  .then(r => r.json())
+  .then(evts => { evts.forEach(applyEvent); renderNodes(); renderTabContent(); })
+  .catch(() => {});
+
 connect();
-switchTab('output');
+switchTab('trace');
 renderNodes();
 </script>
 </body>

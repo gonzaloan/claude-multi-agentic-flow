@@ -82,7 +82,12 @@ class _Handler(BaseHTTPRequestHandler):
 
         run_dir = _get_run_dir()
         events_path = run_dir / "events.jsonl" if run_dir else None
+
+        # Start at current end-of-file so SSE sends only NEW events.
+        # Past events are loaded by the client via GET /api/events.
         position = 0
+        if events_path and events_path.exists():
+            position = events_path.stat().st_size
 
         try:
             while True:
