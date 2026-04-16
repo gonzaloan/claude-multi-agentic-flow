@@ -100,18 +100,21 @@ def run_agent(
                 event_logger.emit("agent_parse_error", agent=agent, error=str(exc))
 
     def _read_stderr() -> None:
-        for raw in iter(process.stderr.readline, b""):
+        try:
+            for raw in iter(process.stderr.readline, b""):
+                if event_logger:
+                    line_str = raw.decode(errors="replace").rstrip("\n")
+                    if line_str:
+                        event_logger.emit("agent_stderr", agent=agent, line=line_str)
+        except Exception as exc:
             if event_logger:
-                line_str = raw.decode(errors="replace").rstrip("\n")
-                if line_str:
-                    event_logger.emit("agent_stderr", agent=agent, line=line_str)
+                event_logger.emit("agent_parse_error", agent=agent, error=str(exc))
 
+    start_time = time.monotonic()
     reader = threading.Thread(target=_read_stdout, daemon=True)
     stderr_reader = threading.Thread(target=_read_stderr, daemon=True)
     reader.start()
     stderr_reader.start()
-
-    start_time = time.monotonic()
     try:
         process.wait(timeout=timeout)
     except subprocess.TimeoutExpired:

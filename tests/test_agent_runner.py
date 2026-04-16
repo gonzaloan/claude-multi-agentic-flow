@@ -103,3 +103,73 @@ def test_run_agent_returns_empty_on_nonzero_exit(tmp_path):
         artifacts = run_agent("analyst", role_file, {}, tmp_path / "artifacts", run_dir)
 
     assert artifacts == {}
+
+
+def test_run_agent_returns_empty_on_timeout(tmp_path):
+    import subprocess as sp
+
+    mock_process = _make_mock_process([])
+    mock_process.wait = MagicMock(side_effect=sp.TimeoutExpired(cmd="claude", timeout=1))
+
+    with patch("subprocess.Popen", return_value=mock_process):
+        role_file = tmp_path / "role.md"
+        role_file.write_text("Role.", encoding="utf-8")
+        run_dir = tmp_path / "run"
+        run_dir.mkdir()
+        logger = EventLogger(run_dir)
+
+        artifacts = run_agent("analyst", role_file, {}, tmp_path / "artifacts", run_dir, timeout=1, event_logger=logger)
+
+    assert artifacts == {}
+    events_text = (run_dir / "events.jsonl").read_text(encoding="utf-8")
+    types = [json.loads(line)["type"] for line in events_text.splitlines() if line.strip()]
+    assert "agent_failed" in types
+
+
+def test_run_agent_emits_tool_call_event(tmp_path):
+    lines = [
+        json.dumps({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "name": "Read", "input": {"file_path": "/tmp/foo.py"}}
+        ]}}).encode(),
+        json.dumps({"type": "result", "result": "Done", "usage": {}}).encode(),
+    ]
+    mock_process = _make_mock_process(lines)
+
+    with patch("subprocess.Popen", return_value=mock_process):
+        role_file = tmp_path / "role.md"
+        role_file.write_text("Role.", encoding="utf-8")
+        run_dir = tmp_path / "run"
+        run_dir.mkdir()
+        logger = EventLogger(run_dir)
+
+        run_agent("analyst", role_file, {}, tmp_path / "artifacts", run_dir, event_logger=logger)
+
+    events_text = (run_dir / "events.jsonl").read_text(encoding="utf-8")
+    events = [json.loads(line) for line in events_text.splitlines() if line.strip()]
+    tool_call_events = [e for e in events if e["type"] == "tool_call"]
+    assert len(tool_call_events) == 1
+    assert tool_call_events[0]["tool"] == "Read"
+    assert tool_call_events[0]["tool_input"] == {"file_path": "/tmp/foo.py"}
+
+
+def test_run_agent_emits_tool_result_event(tmp_path):
+    lines = [
+        json.dumps({"type": "tool_result", "tool_use_id": "xyz", "content": "file content here"}).encode(),
+        json.dumps({"type": "result", "result": "Done", "usage": {}}).encode(),
+    ]
+    mock_process = _make_mock_process(lines)
+
+    with patch("subprocess.Popen", return_value=mock_process):
+        role_file = tmp_path / "role.md"
+        role_file.write_text("Role.", encoding="utf-8")
+        run_dir = tmp_path / "run"
+        run_dir.mkdir()
+        logger = EventLogger(run_dir)
+
+        run_agent("analyst", role_file, {}, tmp_path / "artifacts", run_dir, event_logger=logger)
+
+    events_text = (run_dir / "events.jsonl").read_text(encoding="utf-8")
+    events = [json.loads(line) for line in events_text.splitlines() if line.strip()]
+    tool_result_events = [e for e in events if e["type"] == "tool_result"]
+    assert len(tool_result_events) == 1
+    assert "file content here" in tool_result_events[0]["content"]
